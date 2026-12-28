@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ff4f2e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BGプレーヤー">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<title>バックグラウンド再生プレーヤー</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121014);--ink:light-dark(#17131a,#f3eef0);--mute:light-dark(#6b6470,#a99fa6);--sur:light-dark(#f4f1f2,#1f1a1e);--line:light-dark(#e6e1e3,#2e272c);--acc:#ff4f2e;--acc2:light-dark(#c9341a,#ff7a5f);--good:light-dark(#127a4a,#5fd39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+h1,h2{line-height:1.1;margin:0}
+button,label.btn{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,label.btn:focus-within,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+svg{display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--acc);color:#fff;padding-bottom:clamp(96px,14vw,150px);padding-top:max(clamp(24px,4vw,56px),calc(env(safe-area-inset-top,0px) + 16px))}
+.hint{margin-top:14px;background:rgba(255,255,255,.18);border-radius:14px;padding:10px 14px;font-size:14px;max-width:40em}
+.top h1{font-size:clamp(30px,6vw,48px);font-weight:900;max-width:16em}
+.top p{margin:10px 0 0;max-width:38em;font-weight:500}
+</style>
+<header class="band top">
+  <h1>バックグラウンド再生プレーヤー</h1>
+  <p>iPhoneの「ファイル」から曲を読み込んで再生します。画面をロックしたり、ほかのアプリに移ったりしても流れ続けるか、戻ってきたときに記録で確かめられます。</p>
+  <p class="hint" id="hint" hidden>Safariの共有ボタン→「ホーム画面に追加」すると、アイコンから全画面で起動でき、曲も消えにくくなります。</p>
+</header>
+
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr);gap:28px;max-width:1240px;margin:calc(-1 * clamp(96px,14vw,150px)) auto 0;padding-top:0}
+@media(min-width:760px){.app{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}}
+.player{background:var(--bg);border-radius:24px;padding:clamp(16px,3vw,28px);box-shadow:0 18px 40px -18px rgba(0,0,0,.35)}
+.art{aspect-ratio:1;width:100%;max-width:420px;margin:0 auto;border-radius:18px;background:var(--acc);color:#fff;display:grid;place-items:center;overflow:hidden;position:relative}
+.art img{width:100%;height:100%;object-fit:cover}
+.art svg{width:34%;height:auto}
+.np{margin:20px 0 6px;text-align:center}
+.np h2{font-size:clamp(20px,3.6vw,26px);font-weight:900;overflow-wrap:anywhere}
+.np p{margin:6px 0 0;color:var(--mute);overflow-wrap:anywhere}
+#seek{width:100%;height:44px;margin:8px 0 0;accent-color:var(--acc);font-size:16px}
+.times{display:flex;justify-content:space-between;color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums;margin-top:-6px}
+.ctrl{display:flex;justify-content:space-between;align-items:center;max-width:380px;margin:14px auto 4px}
+.ctrl button{width:52px;height:52px;border:0;background:none;border-radius:50%;display:grid;place-items:center;position:relative}
+.ctrl button svg{width:28px;height:28px}
+.ctrl .sm svg{width:24px;height:24px}
+.ctrl .sm{color:var(--mute)}
+.ctrl .sm[aria-pressed=true]{color:var(--acc2)}
+.ctrl #play{width:76px;height:76px;background:var(--ink);color:var(--bg)}
+.ctrl #play svg{width:34px;height:34px}
+.badge{position:absolute;right:8px;bottom:8px;font-size:11px;font-weight:900;line-height:1}
+</style>
+<main class="band app">
+  <section class="player" aria-label="再生中の曲">
+    <div class="art" id="art"></div>
+    <div class="np"><h2 id="ttl">曲がまだありません</h2><p id="who">「曲を追加」から曲を読み込んでください</p></div>
+    <input type="range" id="seek" min="0" max="1000" value="0" step="1" aria-label="再生位置">
+    <div class="times"><span id="tcur">0:00</span><span id="tdur">0:00</span></div>
+    <div class="ctrl">
+      <button class="sm" id="shuf" aria-pressed="false" aria-label="シャッフル"></button>
+      <button id="prev" aria-label="前の曲"></button>
+      <button id="play" aria-label="再生"></button>
+      <button id="next" aria-label="次の曲"></button>
+      <button class="sm" id="rep" aria-pressed="false" aria-label="リピート"><span class="badge" id="repb"></span></button>
+    </div>
+  </section>
+
+  <style>
+  .lib{padding-top:clamp(0px,2vw,8px)}
+  .lh{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+  .lh h2{font-size:clamp(22px,3vw,28px);font-weight:900}
+  @media(min-width:760px){.lh h2{color:#fff}}
+  .lh h2 small{font-size:15px;font-weight:500;margin-left:6px}
+  label.btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 20px;border-radius:999px;background:var(--ink);color:var(--bg);font-weight:700}
+  label.btn input{position:absolute;opacity:0;width:1px;height:1px}
+  .keep{display:flex;gap:10px;align-items:flex-start;margin:14px 0 6px;font-size:15px;min-height:44px}
+  .keep input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--acc);flex:none}
+  @media(min-width:760px){.keep{color:#fff}}
+  .note{font-size:13px;color:var(--mute);margin:0 0 12px}
+  @media(min-width:760px){.note{color:#ffe3dc}}
+  #list{list-style:none;margin:0;padding:0;background:var(--bg);border-radius:20px;overflow:hidden;border:1px solid var(--line)}
+  #list li{display:flex;align-items:center;border-top:1px solid var(--line)}
+  #list li:first-child{border-top:0}
+  #list .row{flex:1;display:flex;gap:12px;align-items:center;text-align:left;border:0;background:none;padding:10px 12px;min-height:64px}
+  #list .th{width:44px;height:44px;border-radius:8px;background:var(--acc);flex:none;display:grid;place-items:center;color:#fff;overflow:hidden}
+  #list .th img{width:100%;height:100%;object-fit:cover}
+  #list .th svg{width:20px}
+  #list .tx{display:grid}
+  #list .t{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #list .a{font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #list li.on{background:var(--sur)}
+  #list li.on .t{color:var(--acc2)}
+  #list .del{width:48px;height:48px;border:0;background:none;color:var(--mute);display:grid;place-items:center;flex:none;margin-right:4px;border-radius:50%}
+  #list .del svg{width:18px}
+  .empty{background:var(--bg);border:2px dashed var(--line);border-radius:20px;padding:24px 20px}
+  .empty h3{margin:0 0 10px;font-size:18px}
+  .empty ol{margin:0;padding-left:1.3em;display:grid;gap:6px}
+  .empty li::marker{color:var(--acc2);font-weight:900}
+  .sub{margin-top:12px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--mute)}
+  .sub.warn{border-color:var(--acc2);color:var(--acc2)}
+  </style>
+  <section class="lib" aria-label="曲リスト">
+    <div class="lh">
+      <h2>曲リスト<small id="cnt"></small></h2>
+      <label class="btn"><span>曲を追加</span><input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.opus,.webm" multiple></label>
+    </div>
+    <label class="keep"><input type="checkbox" id="keep" checked><span>この端末に保存して、次に開いたときも使えるようにする</span></label>
+    <p class="note" id="snote">曲はこの端末のブラウザの中だけに保存され、ほかの人やほかの端末からは見えません。</p>
+    <p class="note" id="usage"></p>
+    <ol id="list" hidden></ol>
+    <div class="empty" id="empty">
+      <h3>使い方</h3>
+      <ol>
+        <li>「曲を追加」を押し、「ファイル」アプリからMP3などの曲を選ぶ（まとめて選べます）</li>
+        <li>曲をタップして再生する</li>
+        <li>画面をロックしたり、ほかのアプリに移ったりして、そのまま聴く</li>
+        <li>戻ってきたら、下の「バックグラウンド再生の記録」で、裏でどこまで流れたかを確かめる</li>
+      </ol>
+    </div>
+    <button class="sub" id="clear" hidden>すべての曲を削除</button>
+  </section>
+</main>
+
+<style>
+.logb{background:var(--sur)}
+.logb .in{max-width:1240px;margin:0 auto}
+.logb h2{font-size:clamp(24px,3.6vw,34px);font-weight:900}
+.logb > .in > p{margin:8px 0 18px;color:var(--mute);max-width:40em}
+.best{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:baseline;margin-bottom:18px}
+.best b{font-size:clamp(34px,7vw,52px);font-weight:900;line-height:1;color:var(--acc2);font-variant-numeric:tabular-nums}
+.best span{color:var(--mute)}
+#logl{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+#logl li{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+#logl time{color:var(--mute);font-variant-numeric:tabular-nums;font-size:14px;padding-top:1px}
+#logl .good{color:var(--good);font-weight:700}
+#logl .bad{color:var(--acc2);font-weight:700}
+</style>
+<section class="band logb" aria-label="バックグラウンド再生の記録">
+  <div class="in">
+    <h2>バックグラウンド再生の記録</h2>
+    <p>再生中に画面を離れて戻ってくると、離れていた時間のうち、裏で実際に再生できていた長さをここに残します。iOSが途中で止めた場合も記録されます。</p>
+    <div class="best"><b id="bestv">--</b><span id="bestl">裏で続けて再生できた最長の時間</span></div>
+    <ol id="logl"></ol>
+    <button class="sub" id="logclr">記録を消す</button>
+  </div>
+</section>
+
+<audio id="au" preload="auto" playsinline></audio>
+
+<script>
+{
+const $ = i => document.getElementById(i);
+const au = $('au');
+const ico = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>',
+  shuf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3c4 0 6 10 10 10h4M3 17h3c1.5 0 2.7-1.4 3.8-3M14 10c.8-1.6 1.7-3 3-3h3M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>',
+  rep: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'
+};
+$('prev').innerHTML = ico.prev; $('next').innerHTML = ico.next;
+$('shuf').innerHTML = ico.shuf; $('rep').insertAdjacentHTML('afterbegin', ico.rep);
+
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('bgp.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('bgp.' + k, JSON.stringify(v)); } catch {} }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mmss = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const span = ms => { const s = Math.round(ms / 1000); if (s < 60) return s + '秒'; const m = Math.floor(s / 60); return m < 60 ? m + '分' + (s % 60 ? (s % 60) + '秒' : '') : Math.floor(m / 60) + '時間' + (m % 60) + '分'; };
+const clock = () => new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+let songs = [], cur = -1, hist = [], userPause = true, shuffle = LS.get('shuf', false), rep = LS.get('rep', 0);
+let srcUrl = null, dragging = false, lastSave = 0, lastPos = 0, db = null;
+let away = null;
+let logs = LS.get('log', []), best = LS.get('best', 0);
+const picUrls = new Map();
+
+/* ---------- 保存（IndexedDB） ---------- */
+const openDb = () => new Promise(r => {
+  try {
+    const q = indexedDB.open('bgplayer', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('songs', { keyPath: 'id' });
+    q.onsuccess = () => r(q.result);
+    q.onerror = () => r(null);
+    q.onblocked = () => r(null);
+  } catch { r(null); }
+});
+const tx = (mode, fn) => new Promise(r => {
+  if (!db) return r(null);
+  try {
+    const t = db.transaction('songs', mode), q = fn(t.objectStore('songs'));
+    t.oncomplete = () => r(q ? q.result : true);
+    t.onerror = () => r(null);
+    t.onabort = () => r(null);
+  } catch { r(null); }
+});
+
+/* ---------- MP3のタグ（曲名・アーティスト・ジャケット）を読む ---------- */
+const dec = (enc, u) => {
+  let label = 'utf-8';
+  if (enc === 0) label = 'iso-8859-1';
+  else if (enc === 1) { label = (u[0] === 0xFE && u[1] === 0xFF) ? 'utf-16be' : 'utf-16le'; }
+  else if (enc === 2) label = 'utf-16be';
+  try { return new TextDecoder(label).decode(u).replace(/^\uFEFF/, '').replace(/\u0000.*$/s, '').trim(); } catch { return ''; }
+};
+const syncsafe = (b, i) => (b[i] << 21) | (b[i + 1] << 14) | (b[i + 2] << 7) | b[i + 3];
+const apic = d => {
+  const enc = d[0]; let i = 1;
+  while (i < d.length && d[i] !== 0) i++;
+  const mime = dec(0, d.subarray(1, i)) || 'image/jpeg'; i++;
+  i++;
+  if (enc === 1 || enc === 2) { while (i + 1 < d.length && !(d[i] === 0 && d[i + 1] === 0)) i += 2; i += 2; }
+  else { while (i < d.length && d[i] !== 0) i++; i++; }
+  if (i >= d.length) return null;
+  return new Blob([d.slice(i)], { type: /^image\//.test(mime) ? mime.replace('image/jpg', 'image/jpeg') : 'image/jpeg' });
+};
+const readTags = async f => {
+  try {
+    const h = new Uint8Array(await f.slice(0, 10).arrayBuffer());
+    if (h[0] !== 73 || h[1] !== 68 || h[2] !== 51) return {};
+    const v = h[3]; if (v < 3) return {};
+    const size = syncsafe(h, 6);
+    const b = new Uint8Array(await f.slice(10, 10 + size).arrayBuffer());
+    let p = 0;
+    if (h[5] & 0x40) p = v === 4 ? syncsafe(b, 0) : ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) + 4;
+    const out = {};
+    while (p + 10 <= b.length) {
+      const id = String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
+      if (!/^[A-Z0-9]{4}$/.test(id)) break;
+      const fs = v === 4 ? syncsafe(b, p + 4) : (((b[p + 4] << 24) | (b[p + 5] << 16) | (b[p + 6] << 8) | b[p + 7]) >>> 0);
+      if (fs <= 0 || p + 10 + fs > b.length) break;
+      const d = b.subarray(p + 10, p + 10 + fs);
+      if (id === 'TIT2') out.title = dec(d[0], d.subarray(1));
+      else if (id === 'TPE1') out.artist = dec(d[0], d.subarray(1));
+      else if (id === 'APIC' && !out.pic) out.pic = apic(d);
+      p += 10 + fs;
+    }
+    return out;
+  } catch { return {}; }
+};
+const picUrl = s => {
+  if (!s || !s.pic) return '';
+  if (!picUrls.has(s.id)) { try { picUrls.set(s.id, URL.createObjectURL(s.pic)); } catch { return ''; } }
+  return picUrls.get(s.id);
+};
+
+/* ---------- 表示 ---------- */
+const thumb = s => { const u = picUrl(s); return u ? `<img src="${esc(u)}" alt="">` : ico.note; };
+const render = () => {
+  $('cnt').textContent = songs.length ? `${songs.length}曲` : '';
+  $('list').hidden = !songs.length; $('empty').hidden = !!songs.length; $('clear').hidden = !songs.length;
+  $('list').innerHTML = songs.map((s, i) => `<li class="${i === cur ? 'on' : ''}">
+    <button class="row" data-i="${i}" aria-label="${esc(s.title)}を再生"><span class="th">${thumb(s)}</span><span class="tx"><span class="t">${esc(s.title)}</span><span class="a">${esc(s.artist || (s.saved ? 'この端末に保存済み' : '今回だけ'))}</span></span></button>
+    <button class="del" data-d="${i}" aria-label="${esc(s.title)}を削除">${ico.x}</button></li>`).join('');
+};
+const showNow = () => {
+  const s = songs[cur];
+  $('ttl').textContent = s ? s.title : '曲がまだありません';
+  $('who').textContent = s ? (s.artist || ' ') : '「曲を追加」から曲を読み込んでください';
+  const u = picUrl(s);
+  $('art').innerHTML = u ? `<img src="${esc(u)}" alt="">` : ico.note;
+};
+const showBtn = () => {
+  const on = !au.paused;
+  $('play').innerHTML = on ? ico.pause : ico.play;
+  $('play').setAttribute('aria-label', on ? '一時停止' : '再生');
+  $('shuf').setAttribute('aria-pressed', String(shuffle));
+  $('rep').setAttribute('aria-pressed', String(rep > 0));
+  $('rep').setAttribute('aria-label', ['リピートなし', 'リスト全体をリピート', '1曲をリピート'][rep]);
+  $('repb').textContent = rep === 2 ? '1' : '';
+};
+const showTime = () => {
+  const d = au.duration;
+  $('tcur').textContent = mmss(au.currentTime);
+  $('tdur').textContent = isFinite(d) ? mmss(d) : '0:00';
+  if (!dragging) $('seek').value = isFinite(d) && d > 0 ? Math.round(au.currentTime / d * 1000) : 0;
+};
+
+/* ---------- 記録 ---------- */
+const log = (m, k = '') => {
+  logs.unshift({ t: clock(), m, k });
+  logs = logs.slice(0, 60);
+  LS.set('log', logs);
+  renderLog();
+};
+const renderLog = () => {
+  $('logl').innerHTML = logs.length
+    ? logs.map(l => `<li><time>${esc(l.t)}</time><span class="${esc(l.k)}">${esc(l.m)}</span></li>`).join('')
+    : '<li><time>--:--:--</time><span>まだ記録はありません。曲を再生してから、画面をロックしてみてください。</span></li>';
+  $('bestv').textContent = best ? span(best) : '--';
+};
+
+/* ---------- ロック画面・コントロールセンター ---------- */
+const ms = 'mediaSession' in navigator ? navigator.mediaSession : null;
+const setMeta = s => {
+  if (!ms || !s) return;
+  try {
+    const u = picUrl(s);
+    ms.metadata = new MediaMetadata({ title: s.title, artist: s.artist || '', album: 'バックグラウンド再生プレーヤー', artwork: u ? [{ src: u, sizes: '512x512', type: s.pic.type }] : [] });
+  } catch {}
+};
+const setPos = () => {
+  if (!ms || !ms.setPositionState) return;
+  try { if (isFinite(au.duration) && au.duration > 0) ms.setPositionState({ duration: au.duration, playbackRate: au.playbackRate || 1, position: Math.min(au.currentTime, au.duration) }); } catch {}
+};
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+
+/* ---------- 再生の操作 ---------- */
+const start = () => {
+  userPause = false;
+  const p = au.play();
+  if (p && p.catch) p.catch(e => { userPause = true; showBtn(); if (e && e.name !== 'AbortError') log('再生できませんでした（' + e.name + '）', 'bad'); });
+};
+const stop = () => { userPause = true; au.pause(); };
+const load = (i, go) => {
+  const s = songs[i]; if (!s) return;
+  if (document.hidden && away && cur >= 0 && i !== cur) away.tracks++;
+  cur = i;
+  if (srcUrl) { try { URL.revokeObjectURL(srcUrl); } catch {} }
+  srcUrl = URL.createObjectURL(s.blob);
+  au.src = srcUrl;
+  au.loop = rep === 2;
+  if (away && document.hidden) away.t = 0;
+  showNow(); setMeta(s); render(); showTime();
+  LS.set('last', { id: s.id, t: 0 });
+  if (go) start();
+};
+const next = auto => {
+  if (!songs.length) return;
+  let n;
+  if (shuffle && songs.length > 1) { do n = Math.floor(Math.random() * songs.length); while (n === cur); }
+  else n = cur + 1;
+  if (n >= songs.length) {
+    if (auto && rep === 0) { userPause = true; showBtn(); log('リストの最後まで再生しました'); return; }
+    n = 0;
+  }
+  if (cur >= 0) hist.push(cur);
+  hist = hist.slice(-100);
+  load(n, true);
+};
+const prev = () => {
+  if (!songs.length) return;
+  if (au.currentTime > 3) { au.currentTime = 0; return; }
+  let p = hist.length ? hist.pop() : cur - 1;
+  if (p < 0 || p >= songs.length) p = songs.length - 1;
+  load(p, true);
+};
+
+$('play').addEventListener('click', () => {
+  if (cur < 0) { if (songs.length) load(0, true); return; }
+  if (au.paused) start(); else stop();
+});
+$('next').addEventListener('click', () => next(false));
+$('prev').addEventListener('click', prev);
+$('shuf').addEventListener('click', () => { shuffle = !shuffle; LS.set('shuf', shuffle); showBtn(); });
+$('rep').addEventListener('click', () => { rep = (rep + 1) % 3; au.loop = rep === 2; LS.set('rep', rep); showBtn(); });
+$('seek').addEventListener('input', () => { dragging = true; const d = au.duration; if (isFinite(d)) $('tcur').textContent = mmss($('seek').value / 1000 * d); });
+$('seek').addEventListener('change', () => { const d = au.duration; if (isFinite(d)) au.currentTime = $('seek').value / 1000 * d; dragging = false; setPos(); });
+
+if (ms) {
+  const h = (a, f) => { try { ms.setActionHandler(a, f); } catch {} };
+  h('play', start);
+  h('pause', stop);
+  h('previoustrack', prev);
+  h('nexttrack', () => next(false));
+  h('seekto', d => { if (d && isFinite(d.seekTime)) { au.currentTime = d.seekTime; setPos(); } });
+}
+
+au.addEventListener('play', () => { showBtn(); if (ms) try { ms.playbackState = 'playing'; } catch {} });
+au.addEventListener('pause', () => {
+  showBtn();
+  if (ms) try { ms.playbackState = 'paused'; } catch {}
+  if (!userPause && !au.ended) {
+    log(document.hidden ? '裏で再生が止められました（iOSによる停止の可能性）' : '再生が止まりました（電話やほかのアプリの音など）', 'bad');
+    userPause = true;
+  }
+  const s = songs[cur]; if (s) LS.set('last', { id: s.id, t: au.currentTime });
+});
+au.addEventListener('ended', () => {
+  if (rep === 2) return;
+  if (away && document.hidden && isFinite(au.duration)) { away.acc += Math.max(0, au.duration - away.t); away.t = 0; }
+  next(true);
+});
+au.addEventListener('loadedmetadata', () => { showTime(); setPos(); });
+au.addEventListener('timeupdate', () => {
+  showTime();
+  const now = Date.now();
+  if (now - lastPos > 4000) { lastPos = now; setPos(); }
+  if (now - lastSave > 5000) { lastSave = now; const s = songs[cur]; if (s) LS.set('last', { id: s.id, t: au.currentTime }); }
+});
+au.addEventListener('error', () => {
+  const s = songs[cur];
+  if (s) log(`「${s.title}」はこの端末では再生できない形式でした`, 'bad');
+});
+
+/* ---------- 画面を離れた／戻った ---------- */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    const playing = !au.paused;
+    away = { at: Date.now(), playing, t: au.currentTime, acc: 0, tracks: 0, idx: cur };
+    log(playing ? '画面から離れました（再生中）' : '画面から離れました（停止中）');
+    return;
+  }
+  if (!away) return;
+  const a = away; away = null;
+  const gone = Date.now() - a.at;
+  if (!a.playing) { log(`戻りました（${span(gone)}離れていました）`); return; }
+  let played = a.acc + Math.max(0, au.currentTime - a.t);
+  if (au.ended && rep === 0 && cur === songs.length - 1) played = a.acc + Math.max(0, (au.duration || 0) - a.t);
+  played = Math.min(played * 1000, gone);
+  const ok = played >= gone - 10000;
+  const tr = a.tracks ? `、${a.tracks}回 次の曲へ進みました` : '';
+  if (gone < 3000) return;
+  if (ok) log(`戻りました：離れていた${span(gone)}のあいだ、ずっと再生できていました${tr}`, 'good');
+  else if (played < 2000) log(`戻りました：離れていた${span(gone)}のあいだ、裏ではほとんど再生されていませんでした`, 'bad');
+  else log(`戻りました：離れていた${span(gone)}のうち、裏で再生できたのは約${span(played)}でした${tr}`, 'bad');
+  if (au.ended && !(rep === 0 && cur === songs.length - 1)) log('曲の終わりで止まっていました（裏で次の曲に進めなかった可能性）', 'bad');
+  if (played > best) { best = played; LS.set('best', best); renderLog(); }
+});
+
+/* ---------- 曲の追加・削除 ---------- */
+$('file').addEventListener('change', async e => {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (!files.length) return;
+  const keep = $('keep').checked && !!db;
+  let failed = 0;
+  for (const f of files) {
+    const t = await readTags(f);
+    const s = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: f.name, title: t.title || f.name.replace(/\.[^.]+$/, ''), artist: t.artist || '', pic: t.pic || null, blob: f, added: Date.now(), saved: keep };
+    if (keep) { const ok = await tx('readwrite', st => st.put(s)); if (!ok) { s.saved = false; failed++; } }
+    songs.push(s);
+  }
+  render();
+  log(`${files.length}曲を追加しました` + (failed ? `（${failed}曲は容量不足などで保存できず、今回だけ使えます）` : ''), failed ? 'bad' : '');
+  if (cur < 0) load(0, false);
+});
+$('list').addEventListener('click', async e => {
+  const r = e.target.closest('[data-i]'), d = e.target.closest('[data-d]');
+  if (r) { const i = +r.dataset.i; if (i === cur) { if (au.paused) start(); } else { if (cur >= 0) hist.push(cur); load(i, true); } return; }
+  if (d) {
+    const i = +d.dataset.d, s = songs[i];
+    songs.splice(i, 1);
+    if (s.saved) await tx('readwrite', st => st.delete(s.id));
+    if (picUrls.has(s.id)) { try { URL.revokeObjectURL(picUrls.get(s.id)); } catch {} picUrls.delete(s.id); }
+    hist = [];
+    if (i === cur) { stop(); au.removeAttribute('src'); au.load(); cur = -1; if (songs.length) load(Math.min(i, songs.length - 1), false); else { showNow(); showTime(); } }
+    else if (i < cur) cur--;
+    render();
+  }
+});
+let clearArm = 0;
+$('clear').addEventListener('click', async () => {
+  const b = $('clear');
+  if (Date.now() - clearArm > 3000) { clearArm = Date.now(); b.textContent = 'もう一度押すと、すべて削除します'; b.classList.add('warn'); setTimeout(() => { b.textContent = 'すべての曲を削除'; b.classList.remove('warn'); }, 3000); return; }
+  clearArm = 0; b.textContent = 'すべての曲を削除'; b.classList.remove('warn');
+  stop(); au.removeAttribute('src'); au.load();
+  await tx('readwrite', st => st.clear());
+  picUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch {} }); picUrls.clear();
+  songs = []; cur = -1; hist = [];
+  showNow(); showTime(); render(); log('すべての曲を削除しました');
+});
+$('logclr').addEventListener('click', () => { logs = []; best = 0; LS.set('log', logs); LS.set('best', 0); renderLog(); });
+$('keep').addEventListener('change', () => LS.set('keep', $('keep').checked));
+
+/* ---------- 起動 ---------- */
+const boot = async data => {
+  showBtn(); showNow(); renderLog();
+  $('keep').checked = LS.get('keep', true);
+  db = await openDb();
+  if (!db) {
+    $('keep').checked = false; $('keep').disabled = true;
+    $('snote').textContent = 'この画面では端末への保存が使えないため、曲はページを閉じるまでのあいだだけ使えます。';
+  } else {
+    const all = await tx('readonly', st => st.getAll());
+    songs = (Array.isArray(all) ? all : []).filter(s => s && s.blob).map(s => ({ ...s, saved: true })).sort((a, b) => a.added - b.added);
+  }
+  const last = (data && data.id) ? data : LS.get('last', null);
+  const i = last ? songs.findIndex(s => s.id === last.id) : -1;
+  render();
+  if (i >= 0) { load(i, false); const t = +last.t || 0; if (t > 0) au.addEventListener('loadedmetadata', () => { try { au.currentTime = t; } catch {} showTime(); }, { once: true }); }
+  else if (songs.length) load(0, false);
+};
+/* ---------- 保存容量と、消されにくくする設定 ---------- */
+const showUsage = async () => {
+  try {
+    if (!navigator.storage || !navigator.storage.estimate) return;
+    const e = await navigator.storage.estimate();
+    const mb = x => (x / 1048576).toFixed(x < 10485760 ? 1 : 0) + 'MB';
+    const keep = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    $('usage').textContent = `保存中：${mb(e.usage || 0)}` + (e.quota ? `（使える上限の目安 ${mb(e.quota)}）` : '') + (keep ? '・消されにくい保存が有効' : '');
+  } catch {}
+};
+const askPersist = async () => { try { if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {} showUsage(); };
+$('file').addEventListener('change', () => setTimeout(askPersist, 1500));
+$('list').addEventListener('click', () => setTimeout(showUsage, 800));
+$('clear').addEventListener('click', () => setTimeout(showUsage, 800));
+
+const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+if (!standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) $('hint').hidden = false;
+
+if ('serviceWorker' in navigator) { addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); }); }
+
+boot({}).then(showUsage);
+}
+</script>
+</body>
+</html>
